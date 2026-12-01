@@ -2,9 +2,9 @@
   position: sticky;
   top: 0;
   z-index: 1000;
-  color: #4b4b4b;
-  background: #f4f4f4;
-  border-bottom: 1px solid #d8d8d8;
+  color: #38516a;
+  background: #f0f5fa;
+  border-bottom: 1px solid #dce5ee;
   font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif;
   font-size: 14px;
   line-height: 1.65;
@@ -31,15 +31,15 @@
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: #4b4b4b;
+  color: #38516a;
   font: inherit;
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
-.design-preview-label button:hover { background: #e6e6e6; }
-.design-preview-label button[aria-expanded="true"] { background: #e6e6e6; }
+.design-preview-label button:hover { background: #e1eaf3; }
+.design-preview-label button[aria-expanded="true"] { background: #e1eaf3; }
 .design-preview-help {
   max-width: 1280px;
   margin-inline: auto;
@@ -50,7 +50,7 @@
 .design-preview-help code {
   padding: 2px 6px;
   border-radius: 4px;
-  background: #e6e6e6;
+  background: #dfeaf4;
   font-size: 14px;
   letter-spacing: .1em;
 }
@@ -64,9 +64,12 @@
   padding: 0 clamp(12px, 3vw, 28px) 8px;
   font-size: 14px;
 }
-.design-preview-label :focus-visible { outline: 3px solid #555; outline-offset: 2px; }
+.design-preview-label :focus-visible { outline: 3px solid #2a6eb5; outline-offset: 2px; }
 .cm-skip:focus { top: calc(var(--design-preview-height, 52px) + 8px); z-index: 1001; }
 #counter-root .cm-shell { min-height: calc(100dvh - var(--design-preview-height, 52px)); }
+@media (min-width: 981px) {
+  .cm-sidebar { top: var(--design-preview-height, 52px); }
+}
 @media (max-width: 380px) {
   .design-preview-bar { gap: 4px; }
   .design-preview-label button { padding-inline: 10px; }

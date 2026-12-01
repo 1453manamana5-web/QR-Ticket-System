@@ -35,7 +35,7 @@ The standalone `vite.config.ts` redirects `firebase/firestore`, `firebase/auth` 
 
 The HTML CSP has `connect-src 'none'`, `worker-src 'none'` and `form-action 'none'`. There are no Firebase credentials or HTTP clients in the adapter. The preview does not register a service worker. Links from the application into the production management or measuring apps are intercepted; downloads and the accessibility skip link remain usable.
 
-The slim, persistent top bar clearly states **「サンプルデータ」** and provides **説明** and **リセット** controls. The expanded explanation shows the sample clock and **「本番データには接続していません。」**. The preview follows the application's own compact navigation and adds no sidebar or second feature menu. Production builds do not reference this directory. Keep `dist/` untracked and deploy the preview separately from the production application.
+The slim, persistent top bar clearly states **「サンプルデータ」** and provides **説明** and **リセット** controls. The expanded explanation shows the sample clock and **「本番データには接続していません。」**. The preview follows the application's sidebar and responsive navigation without adding a second feature menu. Production builds do not reference this directory. Keep `dist/` untracked and deploy the preview separately from the production application.
 
 ## Scope
 
