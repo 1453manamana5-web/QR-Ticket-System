@@ -3,7 +3,7 @@ import type {Plan} from "./luxnora/language";
 import {LuxnoraPanel} from "./luxnora/LuxnoraPanel";
 import {diagnose,type Target} from "./luxnora/assistant";
 import {forecast,type Forecast} from "./luxnora/forecast";
-import {useEffect, useId, useMemo, useRef, useState, type FormEvent} from "react";
+import {useEffect, useMemo, useRef, useState, type FormEvent} from "react";
 import {CounterIcon} from "./CounterIcon";
 import {bounded, counterEvents, permissionDenied, verifyManager, watchCounterAuth, type CounterEvent, type CounterManager} from "./counterAuth";
 import {
@@ -399,8 +399,7 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
     <a className="cm-skip" href="#cm-content">内容へ移動</a>
     <header className="cm-app-header">
       <button className="cm-brand" onClick={()=>{setCreate(false);navigate("home");}} aria-label="人数カウント管理のホーム">
-        <span className="cm-brand-mark" aria-hidden="true"><i/><i/><i/></span>
-        <span><strong>人数カウント</strong><small>交通研究部 · 文化祭</small></span>
+        <span><strong>人数カウント</strong><small>交通研究部</small></span>
       </button>
       <nav className="cm-primary-nav" aria-label="メインナビゲーション">
         {primaryDestinations.map(item=><button key={item.id}
@@ -415,7 +414,6 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
     <div className="cm-main">
       <main ref={content} id="cm-content" tabIndex={-1}>
         <div className="cm-title"><div>
-          <p className="cm-header-context">イベント</p>
           <details className="cm-picker" ref={eventMenu}><summary>{eventName}</summary>
             <div className="cm-picker-menu">
               <label>イベントを検索<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -531,62 +529,74 @@ function Home({analysis,config,stations,mode,now,lastUpdate,current,waiting,day,
     {at:chartFrom,occupancy:analysis.timeline.filter(row=>row.at<=chartFrom).at(-1)?.occupancy??0},
     ...analysis.timeline.filter(row=>row.at>chartFrom&&row.at<=end)
   ]:[];
+  const recent=analysis&&open!=null&&open<=end?analysis.effective
+    .filter(row=>!row.invalid&&row.person==="visitor"&&row.at>=open&&row.at<=end)
+    .sort((a,b)=>b.at-a.at).slice(0,5):[];
   const chart=<div className={"cm-overview"+(!detailed?" cm-home-overview":"")}>
     <section className="cm-section cm-occupancy-chart" data-lux-focus="graph">
       <div className="cm-dashboard-chart-head"><h2>滞在人数の推移</h2>
-        {!detailed&&<div className="cm-chart-range" aria-label="表示期間">{([["15","15分"],["60","1時間"],["day","本日"]] as const).map(([key,title])=><button key={key} aria-pressed={range===key} onClick={()=>setRange(key)}>{title}</button>)}</div>}
+        {!detailed&&<div className="cm-chart-tools"><div className="cm-chart-range" aria-label="表示期間">{([["15","15分"],["60","1時間"],["day","全体"]] as const).map(([key,title])=><button key={key} aria-label={key==="day"?"開催日全体":(config?.closed!=null?"閉場前":"直近")+title} aria-pressed={range===key} onClick={()=>setRange(key)}>{title}</button>)}</div><button className="cm-analysis-link" onClick={()=>navigate("analysis")}>詳細・出力</button></div>}
       </div>
-      <p className="cm-chart-key"><span aria-hidden="true"/>滞在人数<span className="cm-chart-unit">単位：人</span></p>
-      {chartRows.length&&chartFrom!=null?<OccupancyChart rows={detailed?analysis!.timeline:chartRows} from={chartFrom} to={end} prediction={prediction} compact={!detailed}/>:<div className="cm-dashboard-empty"><span>{preparation?"開場後に滞在人数の推移が表示されます。":"まだ表示できる通過記録がありません。"}</span></div>}
+      <p className="cm-chart-key"><span aria-hidden="true"/>滞在人数<span className="cm-chart-unit">人</span></p>
+      {chartRows.length&&chartFrom!=null?<OccupancyChart rows={detailed?analysis!.timeline:chartRows} from={chartFrom} to={end} prediction={prediction} compact={!detailed}/>:<div className="cm-dashboard-empty"><span>{preparation?"開場後に推移を表示します。":"まだ通過記録がありません。"}</span></div>}
     </section>
     {detailed&&<section className="cm-section cm-hourly-home"><h2>時間帯別の入退場</h2><p className="cm-caption"><span className="cm-legend in">入場</span><span className="cm-legend out">退場</span></p>
       {analysis?.hours.length?<HourlyChart rows={analysis.hours}/>:<p className="cm-chart-empty">まだ集計できる記録がありません。</p>}
     </section>}
   </div>;
+  const devices=<section className="cm-devices-home" aria-label="受付端末">
+    <div className="cm-device-header"><h2>受付端末</h2><button onClick={()=>navigate("stations")}>管理</button></div>
+    <ul className="cm-device-rows">{(["in","out"] as const).map(role=>{
+      const matching=activeStations.filter(row=>row.role===role);
+      const pending=matching.reduce((sum,row)=>sum+(row.pending??0),0);
+      const reported=matching.length>0&&matching.every(row=>row.pending!==undefined&&row.lastSeen!=null&&now-row.lastSeen<=freshMs);
+      const fault=matching.some(row=>["camera","storage","network","recalibrate"].includes(row.alert??""));
+      const state=!matching.length?"未登録":!reported?"通信未確認":fault?"要確認":matching.every(row=>row.camera===true&&row.ai===true)?"計測中":"待機中";
+      const operatingModes=[...new Set(matching.map(row=>row.mode?modeTitle[row.mode]:"運用未確認"))].join("・");
+      return <li key={role}><button className="cm-row-link" onClick={()=>navigate("stations",role)}>
+        <span className="cm-device-info"><span className="cm-device-title-line"><StationBadge role={role}/><strong>{matching.length===1?matching[0].name:roleTitle[role]+"端末"}</strong></span>
+          <small>{operatingModes?operatingModes+" · ":""}{reported?pending?"未同期 "+pending+"件":"同期済み":"同期未確認"}{matching.length>1?" · "+matching.length+"台":""}</small></span><span className={fault&&reported?"cm-problem":reported?"cm-row-state is-reported":"cm-row-state"}>{state}</span>
+      </button></li>;
+    })}</ul>
+  </section>;
   return <>
     {waiting&&<p className="cm-empty" role="status">人数と端末の状況を読み込んでいます。</p>}
     {!preparation&&!current&&!waiting&&<p className="cm-warning" role="status">一部の端末状態や同期を確認できていません。人数は取得済みの記録です。</p>}
     {issue&&<button className="cm-alert-link" onClick={()=>inspect(issue.role)}><strong>{roleTitle[issue.role]}端末に確認事項</strong><span>{alertTitle[issue.alert??""]} · 診断を見る</span></button>}
     {!detailed&&stage==="closing"&&<section className="cm-section cm-phase"><h2>退場を確認</h2><p>{analysis?"取得済みの滞在 "+count(analysis.occupancy)+"人。":"滞在人数は未取得です。"} 退場を計測中です。</p><button onClick={()=>navigate("event")}>閉場の確認へ</button></section>}
     {!detailed&&stage==="finished"&&<p className="cm-notice">開催は終了しました。{config?.verified?"集計は確定済みです。":"集計は未確定です。"}</p>}
-    {!detailed&&<section className="cm-live-view" data-lux-focus="occupancy" aria-labelledby="cm-live-heading">
-      <div className="cm-event-strip"><button className={"cm-status-action stage-"+stage} onClick={()=>navigate("event")}>{label}</button>{day&&<span>{day.start} – {day.end}</span>}</div>
-      <h1 id="cm-live-heading" className="cm-live-label">{stage==="finished"?"閉場時の滞在人数":preparation?"開場前の滞在人数":current?"いま、会場にいる人数":"取得済みの滞在人数"}</h1>
-      <p className="cm-live-number"><span>{analysis?count(analysis.occupancy):"—"}</span>{analysis&&<small>人</small>}</p>
-      <p className="cm-live-detail">{preparation?"開場後に集計を開始":current?"同期済みの記録から集計":"取得済みの記録から集計"}{lastUpdate!=null&&<span>最終更新 {hour(lastUpdate)}</span>}</p>
-      <dl className="cm-live-totals">
-        <div><dt>累計入場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","in")} aria-label={"入場の記録を見る、累計 "+(analysis?count(analysis.entries)+"回":"未取得")}><span>{analysis?count(analysis.entries):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
-        <div><dt>累計退場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","out")} aria-label={"退場の記録を見る、累計 "+(analysis?count(analysis.exits)+"回":"未取得")}><span>{analysis?count(analysis.exits):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
-      </dl>
-      <div className="cm-live-actions"><button className="cm-primary" disabled={waiting} onClick={()=>navigate("records","add")}><CounterIcon name="plus" size={18}/>記録を追加</button><button onClick={()=>navigate("analysis")}>詳しい分析</button></div>
+    {detailed?chart:<section className="cm-operations" aria-labelledby="cm-overview-heading">
+      <header className="cm-operations-header"><div className="cm-operations-context"><h1 id="cm-overview-heading">会場の状況</h1><div className="cm-event-strip"><button className={"cm-status-action stage-"+stage} onClick={()=>navigate("event")}>{label}</button>{day&&<span>{day.start} – {day.end}</span>}</div></div>
+        <div className="cm-live-actions">{lastUpdate!=null&&<span className="cm-updated">更新 {hour(lastUpdate)}</span>}<button className="cm-primary" disabled={waiting} onClick={()=>navigate("records","add")}><CounterIcon name="plus" size={16}/>記録を追加</button></div>
+      </header>
+      <div className="cm-count-strip">
+        <section className="cm-current-count" data-lux-focus="occupancy" aria-labelledby="cm-live-heading"><h2 id="cm-live-heading" className="cm-live-label">{stage==="finished"?"閉場時の滞在":preparation?"開場前の滞在":"滞在中"}</h2>
+          <p className="cm-live-number"><span>{analysis?count(analysis.occupancy):"—"}</span>{analysis&&<small>人</small>}</p>
+          <p className="cm-live-detail">{preparation?"開場後に集計開始":current?"同期済み":"取得済みの記録"}</p>
+        </section>
+        <dl className="cm-live-totals">
+          <div><dt>累計入場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","in")} aria-label={"入場の記録を見る、累計 "+(analysis?count(analysis.entries)+"回":"未取得")}><span>{analysis?count(analysis.entries):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
+          <div><dt>累計退場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","out")} aria-label={"退場の記録を見る、累計 "+(analysis?count(analysis.exits)+"回":"未取得")}><span>{analysis?count(analysis.exits):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
+        </dl>
+      </div>
+      <div className="cm-operating-grid"><div className="cm-trend-panel">{chart}</div><div className="cm-operations-side">
+        {devices}
+        <section className="cm-recent" aria-labelledby="cm-recent-heading"><header className="cm-recent-header"><h2 id="cm-recent-heading">直近の通過</h2><button onClick={()=>navigate("records")}>記録一覧</button></header>
+          <p className="cm-recent-caption">集計対象 · 日本時間</p>
+          {recent.length?<ul className="cm-recent-list">{recent.map(row=><li key={row.originalId}><time dateTime={new Date(row.at).toISOString()} title={stamp(row.at)}>{day?hour(row.at):stamp(row.at)}</time><span className={"cm-passage-direction "+row.direction}>{row.direction==="in"?"入場":"退場"}</span><small>{row.modified?"修正済":row.source==="manual"?"手動":"自動"}</small></li>)}</ul>:<p className="cm-empty">集計対象の通過はまだありません。</p>}
+        </section>
+      </div></div>
+      <p className="cm-flow-note">滞在人数＝入場−退場。累計は再入場を含む通過回数です。</p>
     </section>}
-    {!detailed&&<section className="cm-devices-home" aria-label="受付端末">
-      <div className="cm-device-header"><h2>受付端末</h2><button onClick={()=>navigate("stations")}>端末を管理</button></div>
-      <ul className="cm-device-rows">{(["in","out"] as const).map(role=>{
-        const matching=activeStations.filter(row=>row.role===role);
-        const pending=matching.reduce((sum,row)=>sum+(row.pending??0),0);
-        const reported=matching.length>0&&matching.every(row=>row.pending!==undefined&&row.lastSeen!=null&&now-row.lastSeen<=freshMs);
-        const fault=matching.some(row=>["camera","storage","network","recalibrate"].includes(row.alert??""));
-        const state=!matching.length?"未登録":!reported?"通信未確認":fault?"要確認":matching.every(row=>row.camera===true&&row.ai===true)?"計測中":"待機中";
-        return <li key={role}><button className="cm-row-link" onClick={()=>navigate("stations",role)}>
-          <span className="cm-station-symbol"><CounterIcon name="stations" size={23}/></span>
-          <span className="cm-device-info"><span className="cm-device-title-line"><StationBadge role={role}/><strong>{matching.length===1?matching[0].name:roleTitle[role]+"端末"}</strong></span>
-            <small>{reported?pending?"未同期 "+pending+"件":"同期済み":"同期未確認"}{matching.length>1?" · "+matching.length+"台":""}</small></span><span className={fault&&reported?"cm-problem":reported?"cm-row-state is-reported":"cm-row-state"}>{state}</span>
-        </button></li>;
-      })}</ul>
-    </section>}
-    {detailed?chart:<details className="cm-trend-disclosure"><summary>人数の推移を見る</summary>{chart}</details>}
     {!detailed&&preparation&&<section className="cm-section cm-phase cm-prep-compact"><h2>開催準備</h2><ul className="cm-device-rows">
       <li><button className="cm-row-link" onClick={()=>navigate("event")}><strong>開催日程・開場時刻</strong><span>{day?day.start+" – "+day.end:"設定を確認"}</span></button></li>
       <li><button className="cm-row-link" onClick={()=>navigate("stations")}><strong>計測端末の設置・調整</strong><span>{activeStations.length}台登録</span></button></li>
       <li><button className="cm-row-link" onClick={()=>navigate("event")}><strong>試験運用・開場前確認</strong><span>{stage==="trial"?"試験実施中":"方向と通過を確認"}</span></button></li>
     </ul></section>}
-    {!detailed&&<p className="cm-flow-note">人数は入退場の差から集計。累計は再入場を含む通過回数です。</p>}
     {analysis?.issues.length?<details className="cm-section"><summary>記録の確認事項 {analysis.issues.length}件</summary><ul>{[...new Set(analysis.issues.map(row=>row.code))].map(item=><li key={item}>{item}</li>)}</ul></details>:null}
   </>;
 }
 function OccupancyChart({rows,from,to,prediction,onOpen,compact=false}: {rows:Analysis["timeline"];from:number;to:number;prediction:Forecast;onOpen?:()=>void;compact?:boolean}) {
-  const gradientId = useId();
   const figure = useRef<HTMLElement>(null);
   const [width,setWidth] = useState(572);
   useEffect(()=>{
@@ -606,24 +616,25 @@ function OccupancyChart({rows,from,to,prediction,onOpen,compact=false}: {rows:An
   const lower = rows.reduce((min,row) => Math.min(min,row.occupancy),0);
   const plotWidth = width-60;
   const px = (at:number) => 42 + plotWidth * (at-from)/Math.max(1,limit-from);
-  const py = (people:number) => 176 - (people-lower)*150/(upper-lower);
+  const height=compact?(width<520?210:270):220;
+  const bottom=height-44;
+  const py = (people:number) => bottom - (people-lower)*(bottom-26)/(upper-lower);
   const plot = points.map(row => "H"+px(row.at)+"V"+py(row.occupancy)).join("");
   const initial=rows[0].at===from?rows[0].occupancy:0;
   const levels=Array.from({length:5},(_,i)=>Math.round(lower+(upper-lower)*i/4)).filter((v,i,all)=>all.indexOf(v)===i);
   const projected=[{at:to,occupancy:last,low:last,high:last},...prediction];
   const projection=(key:"occupancy"|"low"|"high",points:typeof projected)=>points.map(row=>px(row.at)+","+py(row[key])).join(" ");
   const tickCount=width<420?3:5;
-  return <figure ref={figure} className="cm-plot"><svg className={onOpen?"cm-plot-interactive":undefined} onClick={onOpen} viewBox={"0 0 "+width+" 220"} role="img" aria-label={"滞在人数の時系列。現在 "+rows[rows.length-1].occupancy+"人。"}>
-    <defs><linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--blue)" stopOpacity=".18"/><stop offset="100%" stopColor="var(--blue)" stopOpacity=".015"/></linearGradient></defs>
+  return <figure ref={figure} className="cm-plot"><svg className={onOpen?"cm-plot-interactive":undefined} onClick={onOpen} viewBox={"0 0 "+width+" "+height} role="img" aria-label={"滞在人数の時系列。現在 "+rows[rows.length-1].occupancy+"人。"}>
     {levels.map(value => <g key={value}><path d={"M42 "+py(value)+"H"+(width-18)} className="cm-axis"/><text x="2" y={py(value)+4}>{value}</text></g>)}
-    <path d={"M42 "+py(initial)+plot+"H"+px(to)+"V"+py(0)+"H42Z"} className="cm-chart-area" style={{fill:"url(#"+gradientId+")"}}/><path d={"M42 "+py(initial)+plot+"H"+px(to)} className="cm-line"/><circle cx={px(to)} cy={py(last)} r="5" className="cm-chart-last"/>
+    <path d={"M42 "+py(initial)+plot+"H"+px(to)+"V"+py(0)+"H42Z"} className="cm-chart-area"/><path d={"M42 "+py(initial)+plot+"H"+px(to)} className="cm-line"/><circle cx={px(to)} cy={py(last)} r="5" className="cm-chart-last"/>
     {!!prediction.length&&<g aria-label="推計の範囲">
       <polygon points={projection("high",projected)+" "+projection("low",[...projected].reverse())} className="lux-forecast-band"/>
-      <line x1={px(to)} x2={px(to)} y1="26" y2="176" className="lux-forecast-border"/>
+      <line x1={px(to)} x2={px(to)} y1="26" y2={bottom} className="lux-forecast-border"/>
       <polyline points={projection("occupancy",projected)} className="lux-forecast-line"/>
     </g>}
-    {Array.from({length:tickCount},(_,i)=><text key={i} x={42+plotWidth*i/(tickCount-1)} y="207" textAnchor={i===0?"start":i===tickCount-1?"end":"middle"}>{hour(from+(limit-from)*i/(tickCount-1))}</text>)}
-  </svg>{!!prediction.length&&<p className="cm-caption">青紫の破線は滞在人数の予測、帯は直近の変動から算出した目安です。</p>}{!compact&&<details><summary>推移の数値を表示（直近20点）</summary><table><thead><tr><th>時刻</th><th>滞在</th></tr></thead><tbody>
+    {Array.from({length:tickCount},(_,i)=><text key={i} x={42+plotWidth*i/(tickCount-1)} y={height-13} textAnchor={i===0?"start":i===tickCount-1?"end":"middle"}>{hour(from+(limit-from)*i/(tickCount-1))}</text>)}
+  </svg>{!!prediction.length&&<p className="cm-caption">破線は予測値、帯は目安の範囲です。</p>}{!compact&&<details><summary>推移の数値を表示（直近20点）</summary><table><thead><tr><th>時刻</th><th>滞在</th></tr></thead><tbody>
     {rows.slice(-20).map(row => <tr key={row.at}><td>{stamp(row.at)}</td><td>{row.occupancy}人</td></tr>)}</tbody></table></details>}</figure>;
 }
 function HourlyChart({rows}: {rows:Analysis["hours"]}) {

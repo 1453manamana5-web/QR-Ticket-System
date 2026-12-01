@@ -177,8 +177,8 @@ export function LuxnoraPanel({evidence,focus,cancel}:{evidence:Evidence;focus:(t
         </button>
       </form>
     </section>}
-    <button ref={trigger} className="lux-trigger" aria-label="Luxnora" aria-expanded={open} aria-controls="lux-panel" onClick={()=>changeOpen(!open)}>
-      <GlassMark className="lux-mark" motion={motion}/>
+    <button ref={trigger} className="lux-trigger" aria-label="Luxnoraに相談" aria-expanded={open} aria-controls="lux-panel" onClick={()=>changeOpen(!open)}>
+      相談
     </button>
   </aside>;
 }
