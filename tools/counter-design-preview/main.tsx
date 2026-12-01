@@ -33,22 +33,25 @@ function PreviewLabel() {
     const blocked=()=>setMessage('このプレビューでは、本番アプリへのリンクは開きません。');
     window.addEventListener('counter-preview-link',blocked);
     const timer=setInterval(()=>setNow(Date.now()),30000);
-    const observer=new ResizeObserver(()=>document.documentElement.style.setProperty('--design-preview-height',(label.current?.offsetHeight??62)+'px'));
+    const observer=new ResizeObserver(()=>document.documentElement.style.setProperty('--design-preview-height',(label.current?.offsetHeight??52)+'px'));
     if(label.current)observer.observe(label.current);
     return ()=>{window.removeEventListener('counter-preview-link',blocked);clearInterval(timer);observer.disconnect();};
   },[]);
   const clock=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(now);
   return <aside ref={label} className="design-preview-label" aria-label="デザインプレビューの説明">
     <div className="design-preview-bar">
-      <div><strong>デザインプレビュー · サンプルデータ</strong><span>本番データには接続していません。</span><span>サンプル時計：2026/{clock}</span></div>
-      <div className="design-preview-actions"><button onClick={()=>setHelp(!help)} aria-expanded={help}>試せる操作</button><button onClick={resetPreview}>初期状態に戻す</button></div>
+      <strong>サンプルデータ</strong>
+      <div className="design-preview-actions">
+        <button onClick={()=>setHelp(!help)} aria-expanded={help} aria-controls="design-preview-help">説明</button>
+        <button onClick={resetPreview} aria-label="サンプルデータとプレビューの設定をリセット">リセット</button>
+      </div>
     </div>
-    {help&&<div className="design-preview-help">
-      <p>2026年11月14日 13:42を起点とした架空の文化祭です。変更はこの画面内だけに反映され、再読み込みで初期化されます。</p>
-      <p>画面切り替え、記録の追加・修正、新しいイベント、開催状態、比較、CSV・PNG・JSON出力、印刷、Luxnoraを試せます。端末への指示はサンプル内で完了します。</p>
-      <p>予備端末の接続コード：<code>{pairedCode}</code>。入口・出口は各1台が使用中です。役割の解除条件も本番と同じ画面で確認できます。</p>
-      <p>Luxnoraの「現在の滞在人数」「入口の状態」「来場者分析を開いて」などはサンプルから応答します。追加の意味解析モデルは読み込みません。</p>
-    </div>}
+    <div id="design-preview-help" className="design-preview-help" hidden={!help}>
+      <p>デザイン確認用の画面です。本番データには接続していません。操作はこのプレビュー内だけに反映されます。</p>
+      <p>サンプル時計：2026/{clock}（日本時間）。架空の文化祭のデータを表示しています。</p>
+      <p>「リセット」で記録、未保存の下書き、Luxnoraの表示設定を初期状態に戻せます。</p>
+      <p>予備端末の接続コード：<code>{pairedCode}</code></p>
+    </div>
     {message&&<p className="design-preview-message" role="status">{message}<button onClick={()=>setMessage('')} aria-label="通知を閉じる">閉じる</button></p>}
   </aside>;
 }

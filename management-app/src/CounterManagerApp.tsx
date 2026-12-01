@@ -4,7 +4,7 @@ import {LuxnoraPanel} from "./luxnora/LuxnoraPanel";
 import {diagnose,type Target} from "./luxnora/assistant";
 import {forecast,type Forecast} from "./luxnora/forecast";
 import {useEffect, useId, useMemo, useRef, useState, type FormEvent} from "react";
-import {CounterIcon, type CounterIconName} from "./CounterIcon";
+import {CounterIcon} from "./CounterIcon";
 import {bounded, counterEvents, permissionDenied, verifyManager, watchCounterAuth, type CounterEvent, type CounterManager} from "./counterAuth";
 import {
   addCounterPassage, analyze, csv, pauseCounterEvent, reviseCounterPassage, saveCounterConfig, saveCounterStation,
@@ -35,6 +35,12 @@ const alertTitle: Record<string,string> = {paused:"停止指示あり",setup:"�
 const modeLabels: Record<string,string> = {baseline:"無補正",detail:"細部優先",lighting:"暗部補助",unknown:"未確認"};
 const pages = {home:"ホーム",analysis:"来場者分析",stations:"受付端末",records:"通過記録",event:"イベント管理",settings:"設定"} as const;
 type Page = keyof typeof pages;
+type PageDetail = "in"|"out"|"peak"|"add";
+const primaryDestinations = [
+  {id:"status",title:"状況",page:"home"},
+  {id:"records",title:"記録",page:"records"},
+  {id:"manage",title:"管理",page:"stations"},
+] as const;
 const pageDescriptions: Record<Page,string> = {
   home:"滞在人数の推移と、入口・出口端末の状態を確認できます。",
   analysis:"人数の推移を詳しく調べ、開催日ごとの比較やデータ出力ができます。",
@@ -285,6 +291,7 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
     if(!eventId||denied||create) return;
     if(page==="home") homeScroll.current=window.scrollY;
     setDirection(undefined);
+    setAddRecord(false);
     if(target==="compare"||target==="graph") setPage("analysis");
     else if(target==="in"||target==="out"||target==="stations") setPage("stations");
     else setPage(target==="occupancy"?"home":target);
@@ -294,11 +301,13 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
   useEffect(()=>{
     function closeMenus(e:PointerEvent) {
       if(!(e.target instanceof Node)) return;
-      for(const item of [eventMenu.current,menu.current]) if(item?.open&&!item.contains(e.target)) item.open=false;
+      const item=eventMenu.current;
+      if(item?.open&&!item.contains(e.target)) item.open=false;
     }
     function dismiss(e:KeyboardEvent) {
       if(e.key!=="Escape") return;
-      for(const item of [eventMenu.current,menu.current]) if(item?.open) {
+      const item=eventMenu.current;
+      if(item?.open) {
         item.open=false;
         item.querySelector("summary")?.focus();
       }
@@ -308,14 +317,14 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
     return ()=>{document.removeEventListener("pointerdown",closeMenus);document.removeEventListener("keydown",dismiss);};
   },[]);
 
-  async function perform(task: () => Promise<unknown>, success: string) {
+  async function perform(task: () => Promise<unknown>, success: string, onSuccess?:()=>void) {
     if (!ready || submitting.current) return;
     const current = scope;
     submitting.current = true;
     setWorking(true);setNotice("");
     try {
       await bounded(task());
-      if (activeScope.current === current) setNotice(success);
+      if (activeScope.current === current) {setNotice(success);onSuccess?.();}
     } catch(error) {
       if (activeScope.current === current) setNotice(permissionDenied(error)
         ? "権限が変更されたか、他の端末で先に更新されました。再確認してください。"
@@ -330,11 +339,11 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
   };
   const homeScroll=useRef(0);
   const [direction,setDirection]=useState<"in"|"out"|undefined>(undefined);
-  const menu=useRef<HTMLDetailsElement>(null);
+  const [addRecord,setAddRecord]=useState(false);
   const content=useRef<HTMLElement>(null);
   const transitionOrigin=useRef<DOMRect|undefined>(undefined);
   const detailSurface=useRef<HTMLDivElement>(null);
-  const navigate = (next:Page,detail?:"in"|"out"|"peak") => {
+  const navigate = (next:Page,detail?:PageDetail) => {
     if(page==="home"&&next!=="home") {
       homeScroll.current=window.scrollY;
       const selected=document.activeElement;
@@ -342,12 +351,12 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
         ?selected.getBoundingClientRect():undefined;
     }
     setDirection(next==="records"&&(detail==="in"||detail==="out")?detail:undefined);
+    setAddRecord(next==="records"&&detail==="add");
     if(next==="stations"&&(detail==="in"||detail==="out")) setFocusRequest({target:detail,stamp:Date.now()});
     else if(next==="analysis"&&detail==="peak"&&peakPoint!=null) {
       const center=Math.floor((peakPoint+32400000)%86400000/60000);
       setFocusRequest({target:"graph",stamp:Date.now(),plan:{intent:"graph",focus:true,readOnly:true,period:{from:Math.max(0,center-15),to:Math.min(1440,center+15)}}});
     } else setFocusRequest(null);
-    if(menu.current) menu.current.open=false;
     setPage(next);setNotice("");
   };
   const peakPoint=analysis?.timeline.reduce<{at:number;occupancy:number}|null>((best,row)=>!best||row.occupancy>best.occupancy?row:best,null)?.at;
@@ -384,34 +393,29 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
   const pendingRequests = stations.filter(row => row.status === "pending").length;
   const updating = Object.values(data ?? initialData()).some(part => part.source === "pending");
   const status = denied ? "権限を再確認中" : ready ? "接続済み" : updating ? "同期を確認中" : "現在の同期を確認できません";
+  const activeGroup=create?"manage":page==="home"||page==="analysis"?"status":page==="records"?"records":"manage";
 
   return <div className="cm-shell">
     <a className="cm-skip" href="#cm-content">内容へ移動</a>
-    <aside className="cm-sidebar" aria-label="人数カウント管理">
-      <button className="cm-sidebar-brand" onClick={()=>{setCreate(false);navigate("home");}} aria-label="人数カウント管理のホーム">
+    <header className="cm-app-header">
+      <button className="cm-brand" onClick={()=>{setCreate(false);navigate("home");}} aria-label="人数カウント管理のホーム">
         <span className="cm-brand-mark" aria-hidden="true"><i/><i/><i/></span>
         <span><strong>人数カウント</strong><small>交通研究部 · 文化祭</small></span>
       </button>
-      <p className="cm-sidebar-kicker">ワークスペース</p>
-      <nav className="cm-sidebar-nav" aria-label="メインナビゲーション">
-        {Object.entries(pages).map(([id,title])=><button key={id}
-          className={"cm-nav-button"+(page===id&&!create?" is-current":"")}
-          aria-current={page===id&&!create?"page":undefined}
-          onClick={()=>{setCreate(false);navigate(id as Page);}}>
-          <CounterIcon name={id as Page}/><span>{title}</span>
-          {id==="stations"&&pendingRequests>0&&<small aria-label={"承認待ち "+pendingRequests+"件"}>{pendingRequests}</small>}
+      <nav className="cm-primary-nav" aria-label="メインナビゲーション">
+        {primaryDestinations.map(item=><button key={item.id}
+          aria-current={activeGroup===item.id?"page":undefined}
+          onClick={()=>{setCreate(false);navigate(item.page);}}>
+          <span>{item.title}</span>
+          {item.id==="manage"&&pendingRequests>0&&<small aria-label={"端末の承認待ち "+pendingRequests+"件"}>{pendingRequests}</small>}
         </button>)}
       </nav>
-      <div className="cm-sidebar-footer">
-        <span className="cm-manager-avatar" aria-hidden="true">管</span>
-        <div><strong>{manager.name}</strong><small>{admin?"管理者":"副管理者"}</small></div>
-        <button onClick={lock} aria-label="管理画面をロック" title="管理画面をロック"><CounterIcon name="lock" size={18}/></button>
-      </div>
-    </aside>
+      <button className="cm-lock" onClick={lock} aria-label="管理画面をロック"><CounterIcon name="lock" size={18}/><span>ロック</span></button>
+    </header>
     <div className="cm-main">
       <main ref={content} id="cm-content" tabIndex={-1}>
         <div className="cm-title"><div>
-          <p className="cm-header-context">選択中のイベント</p>
+          <p className="cm-header-context">イベント</p>
           <details className="cm-picker" ref={eventMenu}><summary>{eventName}</summary>
             <div className="cm-picker-menu">
               <label>イベントを検索<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -436,17 +440,17 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
           <div className="cm-selectors">
             <span className={"cm-health"+(ready?" is-ready":"")} role="status">{status}</span>
             {eventId&&<label className="cm-mode"><span className="cm-sr">表示する集計</span><select value={mode} onChange={e => choose(eventId,e.target.value as CounterMode)}><option value="live">本番</option><option value="test">試験</option></select></label>}
-            <details className="cm-work-menu" ref={menu}>
-              <summary aria-label="管理メニュー"><span aria-hidden="true">···</span></summary>
-              <nav aria-label="管理メニュー">{Object.entries(pages).filter(([id])=>id!==page).map(([id,title])=>
-                <button key={id} onClick={()=>{setCreate(false);navigate(id as Page);}}>{title}{id==="stations"&&pendingRequests>0? " · "+pendingRequests:""}</button>
-              )}<button onClick={lock}>管理画面をロック</button></nav>
-            </details>
           </div>
         </div>
-        {!create&&<div className="cm-page-heading"><div>
-          <h1>{page==="home"?"会場の状況":pages[page]}</h1><p>{pageDescriptions[page]}</p>
-        </div>{page==="home"&&<div className="cm-page-actions"><button onClick={()=>navigate("analysis")}><CounterIcon name="download" size={18}/>分析・データ出力</button></div>}</div>}
+        {!create&&activeGroup==="manage"&&<nav className="cm-management-nav" aria-label="管理の項目">
+          {(["stations","event","settings"] as const).map(id=><button key={id} aria-current={page===id?"page":undefined} onClick={()=>navigate(id)}>
+            {id==="event"?"イベント":pages[id]}{id==="stations"&&pendingRequests>0&&<small>承認待ち {pendingRequests}</small>}
+          </button>)}
+        </nav>}
+        {!create&&page!=="home"&&<div className="cm-page-heading"><div>
+          {page==="analysis"&&<button className="cm-back" onClick={()=>navigate("home")}>状況に戻る</button>}
+          <h1>{pages[page]}</h1><p>{pageDescriptions[page]}</p>
+        </div></div>}
         {catalogError&&<p role="alert" className="cm-warning">{catalogError} <button onClick={fetchEvents}>再試行</button></p>}
         {eventsError && <p role="alert" className="cm-warning">{eventsError} <button onClick={fetchEvents}>再試行</button></p>}
         {notice && <p role="status" className="cm-notice">{notice}</p>}
@@ -471,9 +475,10 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
           {page==="stations"&&nativeDay&&<CounterPairPanel key={eventId} day={eventId} enabled={ready&&!working}/>}
           {page === "stations" && <StationList stations={stations} mode={mode} now={now} admin={admin} dedicated={nativeDay} enabled={ready&&!working}
             loading={data?.stations.source === "pending" || !data} perform={perform} eventId={eventId} version={day?.version} />}
-          {page === "records" && <div data-lux-focus="records"><Records key={scope+":"+(direction??"all")} initialDirection={direction} eventId={eventId} mode={mode} rows={operations ?? []} enabled={ready&&!working}
+          {page === "records" && <div data-lux-focus="records"><Records key={scope+":"+(direction??"all")+":"+(addRecord?"add":"browse")} initialAdd={addRecord} initialDirection={direction} eventId={eventId} mode={mode} rows={operations ?? []} enabled={ready&&!working}
             loading={data?.operations.source==="pending" || !data} perform={perform} now={now} /></div>}
-          {page==="records"&&admin&&config?.verified&&<section className="cm-section">
+          {page==="records"&&admin&&<details className="cm-section cm-record-advanced"><summary>バックアップ・復元</summary>
+          {config?.verified&&<section className="cm-section">
             <h2>確定済みの集計を再確認</h2>
             <p>JSONからの復元前に、集計を確認待ちへ戻してください。開催日と計測端末は閉場したままです。</p>
             <button disabled={!ready||working||nativeDay&&(activeDay?.id!==eventId||!activeDay.verified)} onClick={()=>{
@@ -483,8 +488,8 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
                 : saveCounterConfig(eventId,mode,{...config,verified:false},config),"集計を確認待ちに戻しました。");
             }}>集計確定を取り消す</button>
           </section>}
-          {page==="records"&&admin&&<CounterRestorePanel key={scope} scope={eventId} mode={mode} name={eventName}
-            config={config} rows={operations??[]} enabled={ready&&!working}/>}
+          <CounterRestorePanel key={scope} scope={eventId} mode={mode} name={eventName}
+            config={config} rows={operations??[]} enabled={ready&&!working}/></details>}
           {page==="event"&&series&&day&&<CounterScheduleEditor key={day.id+"/"+series.name+"/"+series.venue+"/"+day.start+"/"+day.end}
             suggestion={focusRequest?.plan?.schedule} suggestionId={focusRequest?.stamp}
             series={series} day={day} enabled={ready&&!working&&activeDay?.id===eventId&&activeDay.verified}
@@ -507,21 +512,18 @@ function Dashboard({manager,authReady,recheck,lock,suggest}: {manager:CounterMan
   </div>;
 }
 type Analysis = ReturnType<typeof analyze>;
-type Mutation = (task:()=>Promise<unknown>,success:string)=>Promise<void>;
+type Mutation = (task:()=>Promise<unknown>,success:string,onSuccess?:()=>void)=>Promise<void>;
 
 function Home({analysis,config,stations,mode,now,lastUpdate,current,waiting,day,navigate,detailed,prediction,inspect}: {
   analysis:Analysis|null;config:CounterConfig|null;stations:CounterStation[];mode:CounterMode;now:number;lastUpdate?:number;current:boolean;waiting:boolean;day?:Day;
-  navigate:(page:Page,detail?:"in"|"out"|"peak")=>void;detailed:boolean;prediction:Forecast;inspect:(target:Target)=>void;
+  navigate:(page:Page,detail?:PageDetail)=>void;detailed:boolean;prediction:Forecast;inspect:(target:Target)=>void;
 }) {
-  const peak=analysis?.timeline.reduce<{at:number;occupancy:number}|null>((best,row)=>!best||row.occupancy>best.occupancy?row:best,null);
-  const average=analysis?.sumAverage??(current?analysis?.estimate:null);
   const open=config?.opened;
   const stage=day?.stage??(config?.closed!=null?"finished":open==null||open>now?"prepare":"open");
   const label=day?stageLabels[day.stage]:stageLabels[stage];
   const preparation=stage==="prepare"||stage==="trial"&&mode==="live";
   const activeStations=stations.filter(row=>row.status==="approved");
   const issue=activeStations.find(row=>["camera","storage","network","recalibrate"].includes(row.alert??"")&&row.lastSeen!=null&&now-row.lastSeen<=freshMs);
-  const showDashboard=true;
   const [range,setRange]=useState<"15"|"60"|"day">("day");
   const end=config?.closed??now;
   const chartFrom=open==null?null:Math.max(open,range==="day"||detailed?open:end-Number(range)*60000);
@@ -529,65 +531,59 @@ function Home({analysis,config,stations,mode,now,lastUpdate,current,waiting,day,
     {at:chartFrom,occupancy:analysis.timeline.filter(row=>row.at<=chartFrom).at(-1)?.occupancy??0},
     ...analysis.timeline.filter(row=>row.at>chartFrom&&row.at<=end)
   ]:[];
-  const devices=<section className="cm-devices-home" aria-label="受付端末">
-    <div className="cm-device-header"><div><h2>計測端末の状況</h2><p>入口と出口、それぞれの通信・同期状態</p></div><button onClick={()=>navigate("stations")}>端末を管理</button></div>
-    <ul className="cm-device-rows">
-    {(["in","out"] as const).map(role=>{
-      const matching=activeStations.filter(row=>row.role===role);
-      const pending=matching.reduce((sum,row)=>sum+(row.pending??0),0);
-      const reported=matching.length>0&&matching.every(row=>row.pending!==undefined&&row.lastSeen!=null&&now-row.lastSeen<=freshMs);
-      const fault=matching.some(row=>["camera","storage","network","recalibrate"].includes(row.alert??""));
-      const state=!matching.length?"未登録":!reported?"通信未確認":fault?"要確認":matching.every(row=>row.camera===true&&row.ai===true)?"計測中":"待機中";
-      return <li key={role}><button className="cm-row-link" onClick={()=>navigate("stations",role)}>
-        <span className="cm-station-symbol"><CounterIcon name="stations" size={23}/></span>
-        <span className="cm-device-info"><span className="cm-device-title-line"><StationBadge role={role}/><strong>{matching.length===1?matching[0].name:roleTitle[role]+"端末"}</strong></span>
-          <small>{matching.length}台 · {reported?pending?"未同期 "+pending+"件":"同期済み":"同期未確認"}</small></span><span className={fault&&reported?"cm-problem":reported?"cm-row-state is-reported":"cm-row-state"}>{state}</span>
-      </button></li>;
-    })}
-  </ul></section>;
+  const chart=<div className={"cm-overview"+(!detailed?" cm-home-overview":"")}>
+    <section className="cm-section cm-occupancy-chart" data-lux-focus="graph">
+      <div className="cm-dashboard-chart-head"><h2>滞在人数の推移</h2>
+        {!detailed&&<div className="cm-chart-range" aria-label="表示期間">{([["15","15分"],["60","1時間"],["day","本日"]] as const).map(([key,title])=><button key={key} aria-pressed={range===key} onClick={()=>setRange(key)}>{title}</button>)}</div>}
+      </div>
+      <p className="cm-chart-key"><span aria-hidden="true"/>滞在人数<span className="cm-chart-unit">単位：人</span></p>
+      {chartRows.length&&chartFrom!=null?<OccupancyChart rows={detailed?analysis!.timeline:chartRows} from={chartFrom} to={end} prediction={prediction} compact={!detailed}/>:<div className="cm-dashboard-empty"><span>{preparation?"開場後に滞在人数の推移が表示されます。":"まだ表示できる通過記録がありません。"}</span></div>}
+    </section>
+    {detailed&&<section className="cm-section cm-hourly-home"><h2>時間帯別の入退場</h2><p className="cm-caption"><span className="cm-legend in">入場</span><span className="cm-legend out">退場</span></p>
+      {analysis?.hours.length?<HourlyChart rows={analysis.hours}/>:<p className="cm-chart-empty">まだ集計できる記録がありません。</p>}
+    </section>}
+  </div>;
   return <>
-    {!detailed&&<div className="cm-event-strip"><button className={"cm-status-action stage-"+stage} onClick={()=>navigate("event")}>{label} </button>
-      {day&&<span>{day.start} – {day.end}</span>}<span className="cm-updated">最終更新 {stamp(lastUpdate)}</span></div>}
     {waiting&&<p className="cm-empty" role="status">人数と端末の状況を読み込んでいます。</p>}
-    {!preparation&&showDashboard&&!current&&!waiting&&<p className="cm-warning" role="status">一部の端末状態や同期を確認できていません。人数は取得済みの記録です。</p>}
+    {!preparation&&!current&&!waiting&&<p className="cm-warning" role="status">一部の端末状態や同期を確認できていません。人数は取得済みの記録です。</p>}
     {issue&&<button className="cm-alert-link" onClick={()=>inspect(issue.role)}><strong>{roleTitle[issue.role]}端末に確認事項</strong><span>{alertTitle[issue.alert??""]} · 診断を見る</span></button>}
-    {!detailed&&stage==="closing"&&<section className="cm-section cm-phase"><h2>退場を確認</h2><p>{analysis?"取得済みの滞在 "+count(analysis.occupancy)+"人。":"滞在人数は未取得です。"} 退場を計測中です。</p><button onClick={()=>navigate("event")}>閉場の確認へ </button></section>}
-    {!detailed&&stage==="finished"&&<section className="cm-section cm-phase"><div className="cm-section-top"><div><h2>開催結果</h2><p className="cm-caption">{config?.verified?"集計確定済み":"暫定集計"}</p></div><button onClick={()=>navigate("analysis")}>分析・データ出力 </button></div></section>}
-    {showDashboard&&<>{!detailed&&<dl className="cm-metrics">
-      <Metric title={stage==="finished"?"閉場時の滞在":"現在の滞在"} value={analysis?count(analysis.occupancy):"—"} unit={analysis?"人":""} icon="people" detail={preparation?"開場後に集計を開始":current?"同期済みの記録から集計":"取得済みの記録から集計"} mark accent drill={!detailed?()=>navigate("analysis"):undefined}/>
-      <Metric title="累計入場" value={analysis?count(analysis.entries):"—"} unit={analysis?"回":""} icon="entry" detail="再入場を含む通過回数" drill={()=>navigate("records","in")}/>
-      <Metric title="累計退場" value={analysis?count(analysis.exits):"—"} unit={analysis?"回":""} icon="exit" detail="出口で記録した通過回数" drill={()=>navigate("records","out")}/>
-    </dl>}
-    <div className={"cm-overview"+(!detailed?" cm-home-overview":"")}>
-      <section className="cm-section cm-occupancy-chart" data-lux-focus="graph">
-        <div className="cm-dashboard-chart-head"><h2>{detailed?"滞在人数の推移":<button className="cm-chart-link" onClick={()=>navigate("analysis")}>滞在人数の推移 </button>}</h2>
-        {!detailed&&<div className="cm-chart-range" aria-label="表示期間">{([["15","15分"],["60","1時間"],["day","本日"]] as const).map(([key,title])=><button key={key} aria-pressed={range===key} onClick={()=>setRange(key)}>{title}</button>)}</div>}</div>
-        <p className="cm-chart-key"><span aria-hidden="true"/>滞在人数<span className="cm-chart-unit">単位：人</span></p>
-        {chartRows.length&&chartFrom!=null?<OccupancyChart rows={detailed?analysis!.timeline:chartRows} from={chartFrom} to={end} prediction={prediction} onOpen={detailed?undefined:()=>navigate("analysis")} compact={!detailed}/>:<div className="cm-dashboard-empty"><span>{preparation?"開場後に滞在人数の推移が表示されます。":"まだ表示できる通過記録がありません。"}</span></div>}
-      </section>
-      {!detailed&&<dl className="cm-secondary-metrics">
-      <Metric title="平均滞在" value={average==null?"—":(average/60000).toFixed(1)} unit={average==null?"":"分"} icon="clock"
-        detail={average==null?"算出不可":analysis?.sumAverage==null?"暫定値":"確定値"} drill={!detailed?()=>navigate("analysis"):undefined}/>
-      <Metric title="最大同時滞在" value={peak?count(peak.occupancy):"—"} unit={peak?"人":""} icon="peak" detail={peak?stamp(peak.at):""} drill={peak?()=>navigate("analysis","peak"):undefined}/>
-    </dl>}
-      {detailed&&<section className="cm-section cm-hourly-home"><h2>{detailed?"時間帯別の入退場":<button className="cm-chart-link" onClick={()=>navigate("analysis")}>時間帯別の入退場 </button>}</h2><p className="cm-caption"><span className="cm-legend in">入場</span><span className="cm-legend out">退場</span></p>
-        {analysis?.hours.length?<HourlyChart rows={analysis.hours}/>:<p className="cm-chart-empty">まだ集計できる記録がありません。</p>}
-      </section>}
-    </div></>}
-    {!detailed&&devices}
+    {!detailed&&stage==="closing"&&<section className="cm-section cm-phase"><h2>退場を確認</h2><p>{analysis?"取得済みの滞在 "+count(analysis.occupancy)+"人。":"滞在人数は未取得です。"} 退場を計測中です。</p><button onClick={()=>navigate("event")}>閉場の確認へ</button></section>}
+    {!detailed&&stage==="finished"&&<p className="cm-notice">開催は終了しました。{config?.verified?"集計は確定済みです。":"集計は未確定です。"}</p>}
+    {!detailed&&<section className="cm-live-view" data-lux-focus="occupancy" aria-labelledby="cm-live-heading">
+      <div className="cm-event-strip"><button className={"cm-status-action stage-"+stage} onClick={()=>navigate("event")}>{label}</button>{day&&<span>{day.start} – {day.end}</span>}</div>
+      <h1 id="cm-live-heading" className="cm-live-label">{stage==="finished"?"閉場時の滞在人数":preparation?"開場前の滞在人数":current?"いま、会場にいる人数":"取得済みの滞在人数"}</h1>
+      <p className="cm-live-number"><span>{analysis?count(analysis.occupancy):"—"}</span>{analysis&&<small>人</small>}</p>
+      <p className="cm-live-detail">{preparation?"開場後に集計を開始":current?"同期済みの記録から集計":"取得済みの記録から集計"}{lastUpdate!=null&&<span>最終更新 {hour(lastUpdate)}</span>}</p>
+      <dl className="cm-live-totals">
+        <div><dt>累計入場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","in")} aria-label={"入場の記録を見る、累計 "+(analysis?count(analysis.entries)+"回":"未取得")}><span>{analysis?count(analysis.entries):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
+        <div><dt>累計退場</dt><dd><button className="cm-total-button" onClick={()=>navigate("records","out")} aria-label={"退場の記録を見る、累計 "+(analysis?count(analysis.exits)+"回":"未取得")}><span>{analysis?count(analysis.exits):"—"}</span>{analysis&&<small>回</small>}</button></dd></div>
+      </dl>
+      <div className="cm-live-actions"><button className="cm-primary" disabled={waiting} onClick={()=>navigate("records","add")}><CounterIcon name="plus" size={18}/>記録を追加</button><button onClick={()=>navigate("analysis")}>詳しい分析</button></div>
+    </section>}
+    {!detailed&&<section className="cm-devices-home" aria-label="受付端末">
+      <div className="cm-device-header"><h2>受付端末</h2><button onClick={()=>navigate("stations")}>端末を管理</button></div>
+      <ul className="cm-device-rows">{(["in","out"] as const).map(role=>{
+        const matching=activeStations.filter(row=>row.role===role);
+        const pending=matching.reduce((sum,row)=>sum+(row.pending??0),0);
+        const reported=matching.length>0&&matching.every(row=>row.pending!==undefined&&row.lastSeen!=null&&now-row.lastSeen<=freshMs);
+        const fault=matching.some(row=>["camera","storage","network","recalibrate"].includes(row.alert??""));
+        const state=!matching.length?"未登録":!reported?"通信未確認":fault?"要確認":matching.every(row=>row.camera===true&&row.ai===true)?"計測中":"待機中";
+        return <li key={role}><button className="cm-row-link" onClick={()=>navigate("stations",role)}>
+          <span className="cm-station-symbol"><CounterIcon name="stations" size={23}/></span>
+          <span className="cm-device-info"><span className="cm-device-title-line"><StationBadge role={role}/><strong>{matching.length===1?matching[0].name:roleTitle[role]+"端末"}</strong></span>
+            <small>{reported?pending?"未同期 "+pending+"件":"同期済み":"同期未確認"}{matching.length>1?" · "+matching.length+"台":""}</small></span><span className={fault&&reported?"cm-problem":reported?"cm-row-state is-reported":"cm-row-state"}>{state}</span>
+        </button></li>;
+      })}</ul>
+    </section>}
+    {detailed?chart:<details className="cm-trend-disclosure"><summary>人数の推移を見る</summary>{chart}</details>}
     {!detailed&&preparation&&<section className="cm-section cm-phase cm-prep-compact"><h2>開催準備</h2><ul className="cm-device-rows">
       <li><button className="cm-row-link" onClick={()=>navigate("event")}><strong>開催日程・開場時刻</strong><span>{day?day.start+" – "+day.end:"設定を確認"}</span></button></li>
       <li><button className="cm-row-link" onClick={()=>navigate("stations")}><strong>計測端末の設置・調整</strong><span>{activeStations.length}台登録</span></button></li>
       <li><button className="cm-row-link" onClick={()=>navigate("event")}><strong>試験運用・開場前確認</strong><span>{stage==="trial"?"試験実施中":"方向と通過を確認"}</span></button></li>
     </ul></section>}
-    {!detailed&&<p className="cm-flow-note">滞在人数は、入場と退場の記録から集計しています。累計入場・退場は、再入場を含む回数です。</p>}
+    {!detailed&&<p className="cm-flow-note">人数は入退場の差から集計。累計は再入場を含む通過回数です。</p>}
     {analysis?.issues.length?<details className="cm-section"><summary>記録の確認事項 {analysis.issues.length}件</summary><ul>{[...new Set(analysis.issues.map(row=>row.code))].map(item=><li key={item}>{item}</li>)}</ul></details>:null}
   </>;
-}
-function Metric({title,value,unit,detail,accent,drill,mark,icon}: {title:string;value:string;unit:string;detail?:string;accent?:boolean;drill?:()=>void;mark?:boolean;icon?:CounterIconName}) {
-  return <div className={accent?"cm-metric cm-feature":"cm-metric"} data-lux-focus={mark?"occupancy":undefined}><dt className="cm-metric-label"><span>{title}</span>{icon&&<span className="cm-metric-icon"><CounterIcon name={icon}/></span>}</dt>
-    <dd>{value}<small>{unit}</small></dd>{detail&&<p>{detail}</p>}
-    {drill&&<button className="cm-metric-action" onClick={drill} aria-label={title+"の詳細"}></button>}</div>;
 }
 function OccupancyChart({rows,from,to,prediction,onOpen,compact=false}: {rows:Analysis["timeline"];from:number;to:number;prediction:Forecast;onOpen?:()=>void;compact?:boolean}) {
   const gradientId = useId();
@@ -717,61 +713,93 @@ function EventControls({eventId,mode,config,enabled,admin,perform}:{eventId:stri
   </section>;
 }
 
-function Records({eventId,mode,rows,enabled,loading,perform,now,initialDirection}:{
-  eventId:string;mode:CounterMode;rows:CounterOperation[];enabled:boolean;loading:boolean;perform:Mutation;now:number;initialDirection?:"in"|"out";
+function Records({eventId,mode,rows,enabled,loading,perform,now,initialDirection,initialAdd=false}:{
+  eventId:string;mode:CounterMode;rows:CounterOperation[];enabled:boolean;loading:boolean;perform:Mutation;now:number;initialDirection?:"in"|"out";initialAdd?:boolean;
 }) {
   const operations = useMemo(() => analyze(rows,{eventId,mode,opened:0,closed:null,now}),[rows,eventId,mode,now]);
   const [target,setTarget] = useState("");
   const [page,setPage] = useState(0);
   const [filter,setFilter]=useState<"in"|"out"|"all">(initialDirection??"all");
+  const [editorOpen,setEditorOpen]=useState(initialAdd);
+  const [editorEpoch,setEditorEpoch]=useState(0);
+  const [editorTime,setEditorTime]=useState(Date.now);
+  const editor=useRef<HTMLElement>(null);
+  const addButton=useRef<HTMLButtonElement>(null);
+  const listTitle=useRef<HTMLHeadingElement>(null);
+  const returnFocus=useRef(false);
+  const editSession=useRef(0);
   const sorted = useMemo(() => operations.effective.filter(row=>filter==="all"||row.direction===filter).sort((a,b) => b.at-a.at),[operations.effective,filter]);
-  const selected = sorted.find(row => row.originalId === target);
+  const selected = operations.effective.find(row => row.originalId === target);
   const start = Math.min(page,Math.max(0,Math.ceil(sorted.length/25)-1))*25;
   const conflict = selected && operations.issues.some(row => row.target === selected.originalId && row.code === "修正競合");
   const revisions = selected ? rows.filter(row => row.kind==="revision" && row.target===selected.originalId) : [];
   const siblings = conflict && selected ? revisions.filter(row => row.kind === "revision" && row.parent === selected.id).map(row => row.id) : [];
+  const openEditor=(id="")=>{editSession.current+=1;setTarget(id);setEditorTime(Date.now());setEditorEpoch(value=>value+1);setEditorOpen(true);};
+  const closeEditor=()=>{editSession.current+=1;returnFocus.current=true;setEditorOpen(false);setTarget("");};
+  useEffect(()=>{
+    if(!editorOpen&&!returnFocus.current)return;
+    const frame=requestAnimationFrame(()=>{
+      if(editorOpen){
+        editor.current?.querySelector<HTMLElement>("h3")?.focus({preventScroll:true});
+        editor.current?.scrollIntoView({block:"nearest"});
+      }else{
+        const target=addButton.current&&!addButton.current.disabled?addButton.current:listTitle.current;
+        target?.focus({preventScroll:true});returnFocus.current=false;
+      }
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[editorOpen,editorEpoch]);
   return <section className="cm-section">
-    <div className="cm-section-top"><div><h2>正方向の通過記録</h2><p className="cm-caption">時刻は日本時間 · {sorted.length}件</p></div><div className="cm-record-tools"><label>方向 <select aria-label="通過方向" value={filter} onChange={e=>{setFilter(e.target.value as typeof filter);setPage(0);setTarget("");}}><option value="all">すべて</option><option value="in">入場</option><option value="out">退場</option></select></label><button disabled={!sorted.length} onClick={() => {
-      const content = csv([["記録ID","日時（UTC）","方向","区分","無効"],...sorted.map(row =>
-        [row.originalId,new Date(row.at).toISOString(),row.direction==="in"?"入場":"退場",row.person==="staff"?"部員":"来場者",row.invalid?"無効":""])]);
-      const url = URL.createObjectURL(new Blob([content],{type:"text/csv;charset=utf-8"}));
-      const anchor = document.createElement("a");anchor.href=url;anchor.download="counter-"+eventId+"-"+mode+".csv";document.body.append(anchor);anchor.click();anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url),1500);
-    }}>CSVを出力</button></div></div>
-    {loading ? <p className="cm-empty">記録を読み込んでいます。</p> : sorted.length === 0 ? <p className="cm-empty">保存済みの通過記録がありません。</p> :
-      <div className="cm-table-wrap" tabIndex={0} role="region" aria-label="通過記録の一覧"><table><thead><tr><th>日時</th><th>方向</th><th>状態</th><th>操作</th></tr></thead><tbody>
-        {sorted.slice(start,start+25).map(row => <tr key={row.originalId}><td>{stamp(row.at)}</td><td><StationBadge role={row.direction}/></td>
-          <td>{row.invalid ? "無効" : row.person==="staff" ? "部員・除外" : row.source==="manual" ? "手動" : "自動"}</td>
-          <td><button onClick={() => setTarget(row.originalId)}>修正</button></td></tr>)}</tbody></table>
-        {sorted.length>25 && <div className="cm-pagination"><button disabled={start===0} onClick={() => setPage(start/25-1)}>前へ</button><span>{start+1}–{Math.min(start+25,sorted.length)} / {sorted.length}</span><button disabled={start+25>=sorted.length} onClick={() => setPage(start/25+1)}>次へ</button></div>}
-      </div>}
-    <details open={selected ? true : undefined}><summary>{selected ? "選択した記録を修正" : "未計測の通過を手動追加"}</summary>
-      {selected && <p><button onClick={() => setTarget("")}>選択を解除</button></p>}
-      <PassageEditor key={selected?.id??"new"} selected={selected} enabled={enabled} now={now}
+    <div className="cm-section-top"><div><h2 ref={listTitle} tabIndex={-1}>通過記録</h2><p className="cm-caption">{count(sorted.length)}件 · 日本時間</p></div>
+      <div className="cm-record-actions"><button ref={addButton} className="cm-primary" disabled={!enabled||editorOpen} onClick={()=>openEditor()}><CounterIcon name="plus" size={18}/>記録を追加</button><button disabled={!sorted.length} onClick={() => {
+        const content = csv([["記録ID","日時（UTC）","方向","区分","無効"],...sorted.map(row =>
+          [row.originalId,new Date(row.at).toISOString(),row.direction==="in"?"入場":"退場",row.person==="staff"?"部員":"来場者",row.invalid?"無効":""])]);
+        const url = URL.createObjectURL(new Blob([content],{type:"text/csv;charset=utf-8"}));
+        const anchor = document.createElement("a");anchor.href=url;anchor.download="counter-"+eventId+"-"+mode+".csv";document.body.append(anchor);anchor.click();anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url),1500);
+      }}>CSVを出力</button></div>
+    </div>
+    {editorOpen&&<section className="cm-record-editor" ref={editor} aria-labelledby="cm-record-editor-title">
+      <div className="cm-section-top"><h3 id="cm-record-editor-title" tabIndex={-1}>{selected?"記録を修正":"記録を追加"}</h3><button onClick={closeEditor}>閉じる</button></div>
+      {!selected&&<p className="cm-caption">数え漏れを1回分追加します。</p>}
+      <PassageEditor key={(selected?.id??"new")+":"+editorEpoch} selected={selected} enabled={enabled} now={editorTime}
         conflict={!!conflict} commit={(form) => {
           if (conflict && (siblings.length < 2 || !window.confirm("競合した修正履歴を保持し、入力した内容を採用しますか？"))) return;
           const entered = String(form.get("at") ?? "");
           const unchanged = selected && entered === localInput(selected.at);
           const at = unchanged ? selected.at : parsedInput(entered),reason = String(form.get("reason") ?? "").trim();
-          if (at == null || !Number.isFinite(at) || at > Date.now() || !reason) {window.alert("現在以前の通過日時と、修正理由を入力してください。");return;}
+          if (at == null || !Number.isFinite(at) || at > Date.now() || !reason) {window.alert("現在以前の通過日時と、理由を入力してください。");return;}
           const fields = {at,direction:form.get("direction")==="out" ? "out" as const:"in" as const,
             person:form.get("person")==="staff" ? "staff" as const:"visitor" as const,invalid:form.get("invalid")==="on",
             ...(unchanged ? {clockWarning:selected.clockWarning,clockUncertainty:selected.clockUncertainty} : {})};
+          const session=editSession.current;
           void perform(() => selected ? reviseCounterPassage(eventId,mode,selected,fields,reason,siblings)
-            : addCounterPassage(eventId,mode,fields,reason),"通過記録を保存しました。");
+            : addCounterPassage(eventId,mode,fields,reason),selected?"記録を修正しました。":"記録を追加しました。",()=>{
+            if(editSession.current!==session)return;
+            closeEditor();setPage(0);
+            if(filter!=="all"&&filter!==fields.direction)setFilter(fields.direction);
+          });
         }} />
       {revisions.length>0 && <details><summary>修正履歴 {revisions.length}件</summary><ul>{revisions.map(row => <li key={row.id}>{stamp(row.rawAt)}　{row.reason}</li>)}</ul></details>}
-    </details>
+    </section>}
+    <div className="cm-record-filter" aria-label="通過方向">{([["all","すべて"],["in","入場"],["out","退場"]] as const).map(([value,label])=><button key={value} aria-pressed={filter===value} onClick={()=>{setFilter(value);setPage(0);}}>{label}</button>)}</div>
+    {loading ? <p className="cm-empty">記録を読み込んでいます。</p> : sorted.length === 0 ? <p className="cm-empty">保存済みの通過記録がありません。</p> :
+      <div className="cm-table-wrap" tabIndex={0} role="region" aria-label="通過記録の一覧"><table><thead><tr><th scope="col">日時</th><th scope="col">方向</th><th scope="col">状態</th><th scope="col">操作</th></tr></thead><tbody>
+        {sorted.slice(start,start+25).map(row => <tr key={row.originalId}><td>{stamp(row.at)}</td><td><StationBadge role={row.direction}/></td>
+          <td>{row.invalid ? "無効" : row.person==="staff" ? "部員・除外" : row.source==="manual" ? "手動" : "自動"}</td>
+          <td><button disabled={!enabled} onClick={() => openEditor(row.originalId)}>修正</button></td></tr>)}</tbody></table>
+        {sorted.length>25 && <div className="cm-pagination"><button disabled={start===0} onClick={() => setPage(start/25-1)}>前へ</button><span>{start+1}–{Math.min(start+25,sorted.length)} / {sorted.length}</span><button disabled={start+25>=sorted.length} onClick={() => setPage(start/25+1)}>次へ</button></div>}
+      </div>}
   </section>;
 }
 function PassageEditor({selected,enabled,now,commit,conflict}:{selected?:EffectiveCounterPassage;enabled:boolean;now:number;commit:(form:FormData)=>void;conflict:boolean}) {
   return <form className="cm-form" onSubmit={(event:FormEvent<HTMLFormElement>) => {event.preventDefault();if (enabled) commit(new FormData(event.currentTarget));}}>
     {conflict && <p className="cm-warning">競合した修正があります。履歴を確認して、採用する内容を入力してください。</p>}
+    <fieldset className="cm-direction-choice" disabled={!enabled}><legend>方向</legend>{(["in","out"] as const).map(direction=><label key={direction}><input type="radio" name="direction" value={direction} defaultChecked={(selected?.direction??"in")===direction}/><span>{direction==="in"?"入場":"退場"}</span></label>)}</fieldset>
     <label>通過日時<input name="at" type="datetime-local" defaultValue={localInput(selected?.at ?? now)} required disabled={!enabled}/></label>
-    <label>方向<select name="direction" defaultValue={selected?.direction??"in"} disabled={!enabled}><option value="in">入場</option><option value="out">退場</option></select></label>
-    {selected && <><label>来場者区分<select name="person" defaultValue={selected.person} disabled={!enabled}><option value="visitor">来場者</option><option value="staff">部員・集計から除外</option></select></label>
-      <label className="cm-check"><input name="invalid" type="checkbox" defaultChecked={selected.invalid} disabled={!enabled}/>集計から除外する</label></>}
-    <label>理由<input name="reason" required maxLength={180} disabled={!enabled}/></label>
-    <button className="cm-primary" disabled={!enabled}>{selected ? "修正を保存" : "通過を追加"}</button>
+    <label>理由<input name="reason" required maxLength={180} placeholder={selected?"例：方向を訂正":"例：数え漏れを補正"} disabled={!enabled}/></label>
+    {selected&&<details className="cm-record-extra-fields"><summary>集計対象を変更</summary><label>来場者区分<select name="person" defaultValue={selected.person} disabled={!enabled}><option value="visitor">来場者</option><option value="staff">部員・集計から除外</option></select></label>
+      <label className="cm-check"><input name="invalid" type="checkbox" defaultChecked={selected.invalid} disabled={!enabled}/>集計から除外する</label></details>}
+    <button className="cm-primary" disabled={!enabled}>{selected ? "修正を保存" : "記録を追加する"}</button>
   </form>;
 }

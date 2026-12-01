@@ -25,7 +25,7 @@ Use the built preview for QA. The strict CSP deliberately disables connections, 
 - Counts and charts are calculated by the original ledger `analyze()` function. The preview checks the initial counts and ledger issues before rendering.
 - One approved entrance iPad and one approved exit iPad report normal operation. A pending spare iPad can be looked up with pairing code **123456**. Existing role-allocation checks remain active.
 - A prepared 2026-11-13 setup day and two completed 2025 days exercise event setup and historical comparison. The live 2026-11-14 sample remains the most recent day, preserving the production application's existing initial-selection behavior.
-- The original event forms, record editor, lifecycle transitions, device controls, export, comparison, restore UI and Luxnora render unchanged. Mutations update memory and trigger subscription callbacks. Remote commands return simulated results. Reloading resets all changes.
+- The event forms, record editor, lifecycle transitions, device controls, export, comparison, restore UI and Luxnora use the application components directly. Mutations update memory and trigger subscription callbacks. Remote commands return simulated results. Reloading resets the in-memory sample records. The preview's **リセット** control also clears its unsaved event draft and Luxnora display preference.
 - Luxnora uses its existing deterministic interpreter and answers using the sample data. The optional model loader returns `null` so it cannot load model assets or workers.
 - CSV, PNG, JSON and print/PDF operate on the sample data. Restoring a user-selected backup only affects preview memory and still uses the original validation.
 
@@ -35,7 +35,7 @@ The standalone `vite.config.ts` redirects `firebase/firestore`, `firebase/auth` 
 
 The HTML CSP has `connect-src 'none'`, `worker-src 'none'` and `form-action 'none'`. There are no Firebase credentials or HTTP clients in the adapter. The preview does not register a service worker. Links from the application into the production management or measuring apps are intercepted; downloads and the accessibility skip link remain usable.
 
-The persistent top label clearly states **「デザインプレビュー · サンプルデータ」** and **「本番データには接続していません。」**. Production builds do not reference this directory. Keep `dist/` untracked and deploy the preview separately from the production application.
+The slim, persistent top bar clearly states **「サンプルデータ」** and provides **説明** and **リセット** controls. The expanded explanation shows the sample clock and **「本番データには接続していません。」**. The preview follows the application's own compact navigation and adds no sidebar or second feature menu. Production builds do not reference this directory. Keep `dist/` untracked and deploy the preview separately from the production application.
 
 ## Scope
 

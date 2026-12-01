@@ -1,4 +1,4 @@
-export type CounterIconName = "home" | "analysis" | "stations" | "records" | "event" | "settings" | "people" | "entry" | "exit" | "clock" | "peak" | "download" | "lock" | "check";
+export type CounterIconName = "home" | "analysis" | "stations" | "records" | "event" | "settings" | "people" | "entry" | "exit" | "clock" | "peak" | "download" | "lock" | "check" | "plus";
 
 const paths: Record<CounterIconName, string> = {
   home: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -15,6 +15,7 @@ const paths: Record<CounterIconName, string> = {
   download: "M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5",
   lock: "M6 10h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z M8 10V6a4 4 0 0 1 8 0v4 M12 14v3",
   check: "M5 12l4 4L19 6",
+  plus: "M12 5v14 M5 12h14",
 };
 
 export function CounterIcon({name, size = 20}: {name: CounterIconName; size?: number}) {
