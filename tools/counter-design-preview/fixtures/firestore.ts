@@ -1,4 +1,5 @@
 import {previewNow, sampleStart} from './clock';
+import {previewScenario} from './scenario';
 import {analyze} from '../../../reception-app/public/people-counter/ledger.mjs';
 
 // A deliberately small, memory-only adapter for the APIs used by the original
@@ -89,9 +90,10 @@ function rows(reference:CollectionReference) {
 export async function getDocFromServer(reference:DocumentReference) {return new DocumentSnapshot(reference);}
 export async function getDocsFromServer(reference:CollectionReference) {return new QuerySnapshot(rows(reference));}
 
-type Listener = {ref:Reference;next:(value:any)=>void;last?:Map<string,QueryDocumentSnapshot>;error?:(error:unknown)=>void};
+type Listener = {ref:Reference;next:(value:any)=>void;last?:Map<string,QueryDocumentSnapshot>;error?:(error:unknown)=>void;unavailable?:boolean};
 const listeners=new Set<Listener>();
 function publish(listener:Listener) {
+  if(listener.unavailable)return;
   try {
     if (listener.ref.kind==='document') {listener.next(new DocumentSnapshot(listener.ref));return;}
     const current=rows(listener.ref),next=new Map(current.map(row=>[row.id,row]));
@@ -114,11 +116,31 @@ export function onSnapshot(ref:DocumentReference,options:unknown,next:(snapshot:
 export function onSnapshot(ref:CollectionReference,options:unknown,next:(snapshot:QuerySnapshot)=>void,error?:(error:unknown)=>void):()=>void;
 export function onSnapshot(ref:Reference,_options:unknown,next:(snapshot:any)=>void,error?:(error:unknown)=>void) {
   const listener:Listener={ref,next,error};listeners.add(listener);
-  queueMicrotask(()=>{if(listeners.has(listener))publish(listener);});
-  return ()=>{listeners.delete(listener);};
+  let unavailableTimer:ReturnType<typeof setTimeout>|undefined;
+  queueMicrotask(()=>{
+    if(!listeners.has(listener))return;
+    publish(listener);
+    // Seed a real-looking snapshot first so the original observed() wrapper can
+    // retain it on failure. Auth, the event catalog and one-off reads still work.
+    if(previewScenario==='stale'&&/^events\/[^/]+\/(?:counterConfig\/(?:live|test)|counterDevices|counterRuns\/(?:live|test)\/operations)$/.test(ref.path)) {
+      unavailableTimer=setTimeout(()=>{
+        if(!listeners.has(listener))return;
+        listener.unavailable=true;
+        listener.error?.(Object.assign(new Error('プレビューでデータ接続の失敗を再現しています。取得済みの記録を表示しています。'),{code:'unavailable'}));
+      },600);
+    }
+  });
+  return ()=>{listeners.delete(listener);clearTimeout(unavailableTimer);};
 }
 type Write = {kind:'set'|'update'|'delete';ref:DocumentReference;value?:DocumentData;merge?:boolean};
-function commit(writes:Write[]) {
+async function commit(writes:Write[]) {
+  const manualRecord=writes.some(write=>write.kind==='set'&&
+    /^events\/[^/]+\/counterRuns\/(?:live|test)\/operations\/[^/]+$/.test(write.ref.path)&&
+    !write.value?.restoredByUid&&(write.value?.payload?.source==='manual'||write.value?.payload?.kind==='revision'));
+  if(manualRecord&&(previewScenario==='save-error'||previewScenario==='slow-save')) {
+    await new Promise<void>(resolve=>setTimeout(resolve,previewScenario==='save-error'?700:1800));
+    if(previewScenario==='save-error')throw new Error('プレビューで保存エラーを再現しました。記録は保存されていません。');
+  }
   for (const write of writes) {
     if (write.kind==='update'&&!records.has(write.ref.path)) throw new Error('サンプルデータが見つかりません。');
   }
@@ -136,14 +158,14 @@ function writer() {
     set(ref:DocumentReference,value:DocumentData,options?:{merge?:boolean}) {writes.push({kind:'set',ref,value,merge:options?.merge});},
     update(ref:DocumentReference,value:DocumentData) {writes.push({kind:'update',ref,value});},
     delete(ref:DocumentReference) {writes.push({kind:'delete',ref});},
-    async commit() {commit(writes);},
+    async commit() {await commit(writes);},
   };
 }
 export const writeBatch = (_db:unknown) => writer();
 export async function runTransaction<T>(_db:unknown,update:(transaction:ReturnType<typeof writer>)=>Promise<T>,_options?:unknown):Promise<T> {
   const transaction=writer(),result=await update(transaction);await transaction.commit();return result;
 }
-export async function setDoc(ref:DocumentReference,value:DocumentData,options?:{merge?:boolean}) {commit([{kind:'set',ref,value,merge:options?.merge}]);}
+export async function setDoc(ref:DocumentReference,value:DocumentData,options?:{merge?:boolean}) {await commit([{kind:'set',ref,value,merge:options?.merge}]);}
 
 function simulate(writes:Write[]) {
   for (const write of writes) {

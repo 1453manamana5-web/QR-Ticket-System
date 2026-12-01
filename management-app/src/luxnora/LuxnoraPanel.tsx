@@ -1,4 +1,5 @@
 import {useEffect,useId,useRef,useState,type FormEvent} from "react";
+import {createPortal} from "react-dom";
 import {answer,watchAlerts,type Answer,type Evidence,type Target} from "./assistant";
 import {interpret,type Plan} from "./language";
 
@@ -107,6 +108,13 @@ export function LuxnoraPanel({evidence,focus,cancel}:{evidence:Evidence;focus:(t
   const previous=useRef<Plan|undefined>(undefined);
   const prompt=useRef<HTMLInputElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
+  const [mobileTriggerHost,setMobileTriggerHost]=useState<HTMLElement|null>(null);
+  useEffect(()=>{
+    const media=window.matchMedia("(max-width: 980px)");
+    const update=()=>setMobileTriggerHost(document.querySelector<HTMLElement>(media.matches?".cm-mobile-assistant-slot":".cm-sidebar-assistant-slot"));
+    update();media.addEventListener("change",update);
+    return ()=>media.removeEventListener("change",update);
+  },[]);
   function submit(event:FormEvent) {event.preventDefault();void run(input);}
   async function run(value:string) {
     const text=value.trim();
@@ -139,6 +147,10 @@ export function LuxnoraPanel({evidence,focus,cancel}:{evidence:Evidence;focus:(t
   const last=notes.at(-1);
   const detailed=last?.response.some(row=>row.target==="compare"||row.target==="graph"||row.text.length>150);
   const stage=detailed?3:(notes.length>1||monitor||offered)?2:1;
+  const triggerButton=<button ref={trigger} className="lux-trigger" data-motion={motion} aria-label="Luxnoraに相談" aria-expanded={open} aria-controls="lux-panel" onClick={()=>changeOpen(!open)}>
+    <GlassMark className="lux-mark" motion={motion}/>
+    <span className="lux-trigger-label">相談</span>
+  </button>;
   return <aside className="lux-dock" data-open={open} data-mounted={mounted} data-stage={stage} data-motion={motion} data-has-answer={notes.length>0||working} aria-label="Luxnora">
     {mounted&&<div className="lux-screen-aura" aria-hidden="true" data-closing={!open}><div className="lux-aura-blue"/><div className="lux-aura-violet"/></div>}
     {mounted&&<section id="lux-panel" className="lux-panel" data-closing={!open} inert={!open} aria-label="Luxnoraとの会話" onKeyDown={e=>{
@@ -177,8 +189,6 @@ export function LuxnoraPanel({evidence,focus,cancel}:{evidence:Evidence;focus:(t
         </button>
       </form>
     </section>}
-    <button ref={trigger} className="lux-trigger" aria-label="Luxnora" aria-expanded={open} aria-controls="lux-panel" onClick={()=>changeOpen(!open)}>
-      <GlassMark className="lux-mark" motion={motion}/>
-    </button>
+    {mobileTriggerHost?createPortal(triggerButton,mobileTriggerHost):triggerButton}
   </aside>;
 }

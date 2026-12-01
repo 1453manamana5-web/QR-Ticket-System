@@ -5,6 +5,7 @@ import '../../management-app/src/counter-management.css';
 import './preview.css';
 import {installPreviewClock} from './fixtures/clock';
 import {fixtureReport,managerUid,pairedCode,startFixtureHeartbeat} from './fixtures/firestore';
+import {previewScenario,previewScenarioInfo} from './fixtures/scenario';
 
 installPreviewClock();
 // Only this isolated build resets a preview lock. Production sessions are not
@@ -51,6 +52,7 @@ function PreviewLabel() {
       <p>サンプル時計：2026/{clock}（日本時間）。架空の文化祭のデータを表示しています。</p>
       <p>「リセット」で記録、未保存の下書き、Luxnoraの表示設定を初期状態に戻せます。</p>
       <p>予備端末の接続コード：<code>{pairedCode}</code></p>
+      {previewScenarioInfo&&<p>確認シナリオ：{previewScenarioInfo.name}（<code>{previewScenario}</code>）。{previewScenarioInfo.description}</p>}
     </div>
     {message&&<p className="design-preview-message" role="status">{message}<button onClick={()=>setMessage('')} aria-label="通知を閉じる">閉じる</button></p>}
   </aside>;
